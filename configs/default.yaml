@@ -1,0 +1,64 @@
+# All experiment parameters live here (source for Table I). SI units, radians.
+robot:
+  radius: 0.2          # r_rob
+  lookahead: 0.2       # d
+  v_min: 0.0
+  v_max: 1.0
+  omega_max: 2.0
+
+field:
+  size: 10.0
+  start: [1.0, 1.0]
+  goal: [9.0, 9.0]
+  start_heading: 0.7853981633974483
+  heading_jitter: 0.5        # start heading is uniform in +/- this
+  n_obstacles: [4, 6]        # inclusive range
+  obstacle_radius: [0.4, 1.0]
+  start_goal_clearance: 1.0  # min distance from start/goal to an obstacle surface
+  obstacle_gap: 1.0          # min surface-to-surface distance between obstacles
+
+sensor:
+  n_nearest: 3
+  max_range: 5.0
+  noise_std: 0.0             # on measured distance [m]
+
+env:
+  dt: 0.05
+  max_steps: 500
+  goal_tolerance: 0.3
+  position_noise_std: 0.0    # on the measured position (observation and filter)
+
+reward:
+  progress: 1.0              # per metre of progress towards the goal
+  goal_bonus: 10.0
+  time_penalty: 0.01         # per step
+  collision_penalty: 0.0     # overridden per agent
+
+cbf:
+  alpha: 1.0
+  margin: 0.05               # extra radius covering discretisation error
+  cost: lookahead            # what the QP keeps small: "lookahead" = dv^2 + (d*domega)^2, the change in the
+                             # velocity of p; "input" = dv^2 + domega^2, which brakes instead of turning
+
+ppo:
+  total_timesteps: 200000
+  n_envs: 4
+  n_steps: 512
+  batch_size: 128
+  n_epochs: 10
+  learning_rate: 0.0003
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.0
+
+agents:
+  baseline: {use_cbf: false, collision_penalty: 0.0}
+  penalty:  {use_cbf: false, collision_penalty: 50.0}
+  cbf:      {use_cbf: true,  collision_penalty: 0.0}
+
+experiment:
+  seeds: [0, 1, 2, 3, 4]
+  eval_episodes: 100
+  eval_seed: 10000           # episode i uses eval_seed + i, for every agent
+  alphas: [0.1, 0.5, 1.0, 5.0]

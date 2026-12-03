@@ -1,0 +1,12 @@
+# PyTorch has no Windows ARM64 wheels on PyPI, only on its own index.
+--extra-index-url https://download.pytorch.org/whl/cpu
+--only-binary :all:
+numpy
+pyyaml
+gymnasium
+stable-baselines3>=2.4
+torch
+quadprog
+matplotlib
+pandas
+pytest

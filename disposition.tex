@@ -1,0 +1,155 @@
+Disposisjon: Sikker RL med kontrollbarrierefunksjoner for mobil robot
+Dec 2, 2026 · @Aleksander
+Tittel, forskningsspørsmål og bidrag
+Arbeidstittel: «Sikker forsterkningslæring for mobile roboter med kontrollbarrierefunksjoner»
+Forskningsspørsmål: Kan et CBF-basert QP-filter garantere kollisjonsfri navigasjon for en unicycle-robot under RL-trening, og hva koster det i ytelse og læringshastighet sammenlignet med ufiltrert RL og RL med straffeledd?
+Bidrag (skrives i slutten av innledningen):
+• En CBF-formulering for unicycle-modellen som håndterer relativ grad, via et look-ahead-punkt foran roboten.
+• Et simuleringsoppsett der PPO trenes med og uten sikkerhetsfilter.
+• En kvantitativ sammenligning av sikkerhet (antall kollisjoner) og ytelse (belønning, tid til mål), med drøfting av når filteret er for konservativt.
+Seksjonsstruktur
+Totalt 6 sider i IEEE-format med to spalter. Sidebudsjettet er veiledende, og figurene er regnet med.
+#
+Seksjon
+Sider
+Innhold
+–
+Sammendrag
+0,15
+Problem, metode, hovedresultat med tall (for eksempel «0 kollisjoner mot 37 uten filter»)
+I
+Innledning
+0,6
+Hvorfor sikkerhet under læring er viktig, gapet mellom RL og garantier, forskningsspørsmål, bidrag
+II
+Relatert arbeid
+0,5
+Sikker RL (straff, begrensede MDP-er, shielding), CBF og CBF-QP, CBF kombinert med RL (Cheng mfl. 2019 og oversiktsartikkelen fra 2024)
+III
+Modell og problemformulering
+0,8
+Koordinatsystemer og pose (forelesning 2), unicycle-kinematikk (forelesning 6), hindringer som sirkler, sikker mengde, MDP med tilstand, pådrag og belønning
+IV
+Metode
+1,3
+Definisjon av CBF og invarians, look-ahead-punkt og høyere-ordens CBF, CBF-QP-filteret, PPO-agenten, hvordan filteret settes inn i treningsløkken
+V
+Simuleringsoppsett
+0,6
+Miljø, parametre, de tre agentene som sammenlignes, metrikker, antall seeds
+VI
+Resultater
+1,3
+Læringskurver, kollisjoner, baner, pådrag og h(x) over tid, følsomhet for α
+VII
+Drøfting
+0,4
+Konservativitet, modellfeil og sensorstøy, infeasibility i QP-et, veien til ekte robot
+VIII
+Konklusjon
+0,2
+Svar på forskningsspørsmålet og videre arbeid
+–
+Referanser
+0,3
+12–18 referanser
+Sentrale ligninger i metodedelen:
+Unicycle-modellen:
+\dot{x} = v\cos\theta, \quad \dot{y} = v\sin\theta, \quad \dot{\theta} = \omega
+Look-ahead-punkt en avstand d foran roboten, som gir relativ grad 1 i begge pådrag:
+p = \begin{bmatrix} x + d\cos\theta \\ y + d\sin\theta \end{bmatrix}, \quad h_i(x) = \lVert p - c_i \rVert^2 - (r_i + r_{\mathrm{rob}})^2
+CBF-QP-filteret som korrigerer RL-pådraget minst mulig:
+u^\star = \arg\min_{u \in \mathcal{U}} \lVert u - u_{\mathrm{RL}} \rVert^2 \quad \text{s.t.} \quad L_f h_i(x) + L_g h_i(x)\,u \ge -\alpha\, h_i(x), \; i = 1,\dots,N
+Figurer og tabeller
+Sikt på 5 figurer og 1–2 tabeller. Det er nok til å bære argumentet uten å sprenge sidegrensen.
+Nr.
+Type
+Innhold
+Hva den viser
+Seksjon
+Fig. 1
+Blokkdiagram
+RL-agent → CBF-QP-filter → unicycle, med tilstandstilbakekobling og sensor for hindringer
+Arkitekturen på ett blikk, filteret som «vakt» mellom læring og aktuator
+IV
+Fig. 2
+Skisse
+Robot med look-ahead-punkt p, hindringer, sikker mengde og h(x) = 0 som nivåkurve
+Geometrien bak barrierefunksjonen
+III/IV
+Fig. 3
+Læringskurver
+Episodebelønning og kumulative kollisjoner mot treningssteg for de tre agentene, middelverdi ± standardavvik over 5 seeds
+Hovedresultatet: filteret gir null kollisjoner, og hva det koster i belønning
+VI
+Fig. 4
+Baneplott
+x–y-baner i samme hinderbane for de tre agentene etter trening
+Intuitiv sammenligning: krasj, omvei, eller trygg og effektiv bane
+VI
+Fig. 5
+Tidsserier
+h(x) og pådrag (v, ω) over tid, med u_RL og u* i samme plott
+At h(x) aldri går under null, og når filteret griper inn
+VI
+Fig. 6 (valgfri)
+Parameterstudie
+Kollisjoner og tid til mål som funksjon av α
+Avveiningen mellom sikkerhet og konservativitet
+VI/VII
+Tabell I
+Tabell
+Simuleringsparametre: d, r_rob, α, pådragsgrenser, PPO-hyperparametre
+Reproduserbarhet
+V
+Tabell II
+Tabell
+Sluttresultater per agent: suksessrate, kollisjoner, gj.snittlig tid til mål, beregningstid per steg for QP-et
+Kvantitativ oppsummering
+VI
+Simuleringsoppsett
+Anbefalt verktøy er Python med Gymnasium, Stable-Baselines3 (PPO) og et QP-løser-bibliotek som cvxpy eller qpsolvers. Unicycle-modellen er så enkel at du kan integrere den selv. Vil du knytte an til forelesning 3, kan du bruke en MuJoCo-modell av en differensialdrevet robot eller Safety-Gymnasium.
+Miljø
+• Areal på 10 × 10 m med start nederst til venstre, mål øverst til høyre og 4–6 sirkulære hindringer.
+• Tilstand til agenten: robotens pose, relativ posisjon til målet og avstand og retning til de nærmeste hindringene (en enkel simulert avstandssensor, som kobler til forelesning 5).
+• Pådrag u = (v, ω) med grenser, for eksempel 0 ≤ v ≤ 1 m/s og |ω| ≤ 2 rad/s. Tidssteg 0,05 s.
+• Belønning: fremgang mot målet, bonus ved mål, straff ved kollisjon (episoden avsluttes).
+Tre agenter som sammenlignes
+1.  PPO uten noen sikkerhetsmekanisme (baseline).
+2.  PPO med stort straffeledd for kollisjon (vanlig «myk» tilnærming).
+3.  PPO med CBF-QP-filter, der det filtrerte pådraget u* brukes både under trening og testing.
+Eksperimenter
+1.  Trening: samme antall steg (for eksempel 200 000) og 5 seeds per agent. Logg belønning og kollisjoner (Fig. 3).
+2.  Evaluering: 100 testepisoder per agent med tilfeldig plasserte hindringer (Tabell II, Fig. 4).
+3.  Parameterstudie: varier α i CBF-betingelsen, for eksempel 0,1, 0,5, 1, 5 (Fig. 6).
+4.  Robusthet (valgfritt): legg til støy på posisjonsmålingene og vis hvor filteret begynner å svikte. Det gir godt stoff til drøftingen.
+Metrikker: suksessrate, antall kollisjoner under trening og testing, gjennomsnittlig tid til mål, minste verdi av h(x) og beregningstid for QP-et per steg.
+Tips: start med filteret og en enkel proporsjonalregulator mot målet i stedet for RL. Da kan du verifisere at CBF-delen virker før du legger på læringen.
+Pensumkoblinger og fremdrift
+Forelesning
+Brukes i oppgaven til
+2. Koordinatsystemer og rotasjoner
+Pose, look-ahead-punktet og transformasjon av sensordata til robotens ramme
+3. Dynamikk og MuJoCo
+Simuleringsmiljøet (valgfritt MuJoCo eller Safety-Gymnasium)
+5. Sensorer
+Simulert avstandssensor og støy i robusthetstesten
+6. Mobile roboter og tilbakekobling
+Unicycle-modellen og referanseregulatoren som brukes i testen av filteret
+7. Robotdynamikk
+Drøfting av hvorfor kinematisk modell er en forenkling (masse, slipp)
+Forslag til rekkefølge
+[ ] Les Ames mfl. 2019 og Cheng mfl. 2019 fra leselisten
+[ ] Implementer unicycle-miljøet og CBF-filteret med en enkel P-regulator, og verifiser at h(x) ≥ 0
+[ ] Tren de tre PPO-agentene og logg resultatene
+[ ] Lag figurene og Tabell II
+[ ] Skriv metode og resultater først, deretter innledning, sammendrag og konklusjon
+Kilder
+• Ames mfl. (2019), Control Barrier Functions: Theory and Applications
+• Ames mfl. (2017), CBF-based Quadratic Programs for Safety Critical Systems
+• Xiao og Belta (2019), CBFs for Systems with High Relative Degree
+• Cheng mfl. (2019), End-to-End Safe RL through Barrier Functions
+• Learning CBFs and their application in RL: A Survey (2024)
+• Schulman mfl. (2017), Proximal Policy Optimization
+• Brunke mfl. (2022), Safe Learning in Robotics
+• Safety-Gymnasium og safe-control-gym
