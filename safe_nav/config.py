@@ -63,6 +63,16 @@ class CBFConfig:
 
 
 @dataclass(frozen=True)
+class GuideConfig:
+    decay: float
+    action_range: float
+    hidden: int
+    learning_rate: float
+    n_epochs: int
+    batch_size: int
+
+
+@dataclass(frozen=True)
 class PPOConfig:
     total_timesteps: int
     n_envs: int
@@ -79,6 +89,7 @@ class PPOConfig:
 @dataclass(frozen=True)
 class AgentConfig:
     use_cbf: bool
+    guided: bool
     collision_penalty: float
 
 
@@ -98,6 +109,7 @@ class Config:
     env: EnvConfig
     reward: RewardConfig
     cbf: CBFConfig
+    guide: GuideConfig
     ppo: PPOConfig
     agents: dict[str, AgentConfig]
     experiment: ExperimentConfig
@@ -120,6 +132,7 @@ def load_config(path: str | Path = DEFAULT_CONFIG) -> Config:
         "env": EnvConfig,
         "reward": RewardConfig,
         "cbf": CBFConfig,
+        "guide": GuideConfig,
         "ppo": PPOConfig,
         "experiment": ExperimentConfig,
     }

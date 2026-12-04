@@ -40,6 +40,15 @@ cbf:
   cost: lookahead            # what the QP keeps small: "lookahead" = dv^2 + (d*domega)^2, the change in the
                              # velocity of p; "input" = dv^2 + domega^2, which brakes instead of turning
 
+guide:                       # u_bar, the network that learns the filter's earlier corrections
+  decay: 0.9                 # weight of earlier corrections per PPO iteration; 1 = plain sum, as in the paper
+  action_range: 3.0          # u_RL may be this many times wider than the input limits, so it can always cancel
+                             # u_bar (at most 2 half-ranges); the filter enforces the limits on the sum
+  hidden: 64                 # units in each of the two hidden layers
+  learning_rate: 0.001
+  n_epochs: 10               # per PPO iteration, on that iteration's rollout
+  batch_size: 128
+
 ppo:
   total_timesteps: 200000
   n_envs: 4
@@ -53,9 +62,10 @@ ppo:
   ent_coef: 0.0
 
 agents:
-  baseline: {use_cbf: false, collision_penalty: 0.0}
-  penalty:  {use_cbf: false, collision_penalty: 50.0}
-  cbf:      {use_cbf: true,  collision_penalty: 0.0}
+  baseline: {use_cbf: false, guided: false, collision_penalty: 0.0}
+  penalty:  {use_cbf: false, guided: false, collision_penalty: 50.0}
+  cbf:      {use_cbf: true,  guided: false, collision_penalty: 0.0}   # compensating: PPO never sees the correction
+  guided:   {use_cbf: true,  guided: true,  collision_penalty: 0.0}   # u_bar feeds the corrections back
 
 experiment:
   seeds: [0, 1, 2, 3, 4]

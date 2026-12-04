@@ -1,4 +1,4 @@
-"""Figures 3-6 of the paper. Input is only saved data; each figure is written as PDF and PNG."""
+"""Figures 3-7 of the paper. Input is only saved data; each figure is written as PDF and PNG."""
 
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ from matplotlib.ticker import EngFormatter, MaxNLocator
 from safe_nav.evaluation.evaluate import COLLISIONS
 
 COLUMN_WIDTH = 3.5  # IEEE column [in]
-LABELS = {"baseline": "PPO", "penalty": "PPO + penalty", "cbf": "PPO + CBF"}
+LABELS = {"baseline": "PPO", "penalty": "PPO + penalty", "cbf": "PPO + CBF", "guided": "PPO + guided CBF"}
 # Fixed colour and line style per agent; the line style separates them in greyscale.
 STYLES = {
     "baseline": {"color": "#eb6834", "linestyle": "--"},
     "penalty": {"color": "#1baf7a", "linestyle": "-."},
     "cbf": {"color": "#2a78d6", "linestyle": "-"},
+    "guided": {"color": "#4a3aa7", "linestyle": (0, (1, 1))},
 }
 BLACK, GREY = "#191919", "#666666"
 
@@ -89,7 +90,7 @@ def learning_curves(episodes: pd.DataFrame, path: str | Path, window: int = 20) 
     ax_collisions.xaxis.set_major_locator(MaxNLocator(5))
     ax_collisions.xaxis.set_major_formatter(EngFormatter(sep=""))
     fig.align_ylabels()
-    fig.legend(*ax_return.get_legend_handles_labels(), loc="outside upper center", ncols=3)
+    fig.legend(*ax_return.get_legend_handles_labels(), loc="outside upper center", ncols=2)
     _save(fig, path)
 
 
@@ -118,7 +119,7 @@ def trajectories(recordings: dict[str, dict], path: str | Path) -> None:
     handles, _ = ax.get_legend_handles_labels()
     if collided:
         handles.append(Line2D([], [], color=GREY, marker="x", linestyle="", label="Collision"))
-    fig.legend(handles=handles, loc="outside upper center", ncols=len(handles), columnspacing=1.0, handlelength=2.2)
+    fig.legend(handles=handles, loc="outside upper center", ncols=3, columnspacing=1.0, handlelength=2.2)
     ax.set(xlim=(0, size), ylim=(0, size), aspect="equal", xlabel="x [m]", ylabel="y [m]")
     ax.spines[["top", "right"]].set_visible(True)  # the walls
     ax.grid(False)
@@ -126,7 +127,7 @@ def trajectories(recordings: dict[str, dict], path: str | Path) -> None:
 
 
 def time_series(recordings: dict[str, dict], path: str | Path) -> None:
-    """Fig. 5. Smallest barrier value of every agent, and the CBF agent's input before and after the filter."""
+    """Fig. 5. Smallest barrier value of every agent, and the guided agent's input before and after the filter."""
     fig, (ax_h, ax_v, ax_w) = plt.subplots(3, 1, figsize=(COLUMN_WIDTH, 4.2), sharex=True)
     for agent in LABELS:
         if agent in recordings:
@@ -135,19 +136,42 @@ def time_series(recordings: dict[str, dict], path: str | Path) -> None:
             ax_h.plot(t, min_h, label=LABELS[agent], **STYLES[agent])
     ax_h.axhline(0, color=BLACK, linewidth=0.8)
     ax_h.set_ylabel(r"min $h_i$")
-    ax_h.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncols=3)
+    ax_h.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncols=2)
 
-    cbf = recordings["cbf"]
-    t = np.arange(len(cbf["u_rl"])) * float(cbf["dt"])
+    guided = recordings["guided"]
+    t = np.arange(len(guided["u_proposed"])) * float(guided["dt"])
     for ax, column, label in ((ax_v, 0, "v [m/s]"), (ax_w, 1, r"$\omega$ [rad/s]")):
-        ax.plot(t, cbf["u_applied"][:, column], color=STYLES["cbf"]["color"], label=r"$u^\star$ (PPO + CBF)")
-        ax.plot(t, cbf["u_rl"][:, column], color=BLACK, linestyle=":", linewidth=1.0, label=r"$u_\mathrm{RL}$")
+        # Clipped to the input limits, so that the difference between the lines is the barrier's correction.
+        limits = guided["u_min"][column], guided["u_max"][column]
+        ax.plot(t, guided["u_applied"][:, column], color=STYLES["guided"]["color"], label=r"$u^\star$ (guided)")
+        ax.plot(t, np.clip(guided["u_proposed"][:, column], *limits), color=BLACK, linestyle=":", linewidth=1.0,
+                label=r"$u_\mathrm{RL} + \bar{u}$")
         ax.set_ylabel(label)
     ax_v.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncols=2)
     ax_v.set_ylim(bottom=-0.05)
     ax_w.set_xlabel("Time [s]")
     ax_w.set_xlim(left=0)
     fig.align_ylabels()
+    _save(fig, path)
+
+
+def intervention_rate(episodes: pd.DataFrame, path: str | Path, bins: int = 20) -> None:
+    """Fig. 7. Share of training steps in which the filter corrects the input, with and without guidance."""
+    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH, 2.0))
+    edges = np.linspace(0, episodes["step"].max(), bins + 1)
+    for agent in ("cbf", "guided"):
+        curves = []
+        for _, run in episodes[episodes["agent"] == agent].groupby("seed"):
+            sums = run.groupby(pd.cut(run["step"], edges), observed=False)[["interventions", "length"]].sum()
+            curves.append(100 * sums["interventions"] / sums["length"])
+        if curves:
+            _mean_band(ax, (edges[:-1] + edges[1:]) / 2, np.array(curves), agent)
+    ax.set_ylabel("Filter active [% of steps]")
+    ax.set_xlabel("Training step")
+    ax.set_ylim(bottom=0)
+    ax.set_xlim(0, edges[-1])
+    ax.xaxis.set_major_formatter(EngFormatter(sep=""))
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncols=2)
     _save(fig, path)
 
 

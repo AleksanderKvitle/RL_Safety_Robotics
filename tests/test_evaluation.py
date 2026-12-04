@@ -7,7 +7,7 @@ from safe_nav.envs.nav_env import NavEnv
 from safe_nav.evaluation import plots
 from safe_nav.evaluation.evaluate import evaluate_policy, p_controller_policy, run_episode, summarise
 from safe_nav.safety.barrier import barrier_values
-from safe_nav.training.agents import make_env
+from safe_nav.training.agents import make_env, make_guide
 
 
 def full_speed(env, obs):
@@ -25,7 +25,7 @@ def test_all_agents_see_the_same_fields(cfg):
     for seed in (10, 11, 12):
         results = []
         for agent in cfg.agents:
-            env = make_env(cfg, agent)
+            env = make_env(cfg, agent, guide=make_guide(cfg, agent))
             # An earlier episode, whose length depends on the agent, must not affect the next field.
             run_episode(env, full_speed, seed=0)
             results.append(run_episode(env, full_speed, seed=seed, record=True))
@@ -83,6 +83,7 @@ def test_summarise():
         "min_clearance": [0.4, 0.3, -0.02, -0.01, 0.1],
         "mean_filter_time": [1e-3, 2e-3, 1e-3, 1e-3, 1e-3],
         "infeasible_steps": [0, 1, 2, 0, 0],
+        "interventions": [10, 30, 0, 0, 60],
     })
     assert summarise(df) == pytest.approx({
         "episodes": 5,
@@ -96,13 +97,14 @@ def test_summarise():
         "min_clearance": -0.02,
         "mean_filter_time": 1.5e-3,  # 200 of the 400 steps took 2 ms
         "infeasible_steps": 3,
+        "intervention_rate": 0.25,  # 100 of the 400 steps
     })
 
 
 def test_summarise_without_filter_or_success():
     df = pd.DataFrame({
         "outcome": ["wall"], "length": [5], "time": [0.25], "min_h": [-0.1], "min_clearance": [-0.1],
-        "mean_filter_time": [np.nan], "infeasible_steps": [0],
+        "mean_filter_time": [np.nan], "infeasible_steps": [0], "interventions": [0],
     })
     s = summarise(df)
     assert np.isnan(s["mean_time_to_goal"]) and np.isnan(s["mean_filter_time"])
@@ -115,6 +117,9 @@ def recordings():
         "poses": np.column_stack([1 + 8 * t, 1 + 8 * t, np.full(50, np.pi / 4)]),
         "h": np.column_stack([1 - t, 2 - t]),
         "u_rl": np.ones((49, 2)),
+        "u_proposed": np.ones((49, 2)),
+        "u_min": np.array([0.0, -2.0]),
+        "u_max": np.array([1.0, 2.0]),
         "u_applied": np.zeros((49, 2)),
         "outcome": "success",
         "dt": 0.05,
@@ -124,7 +129,7 @@ def recordings():
         "centers": np.array([[4.0, 6.0]]),
         "radii": np.array([1.0]),
     }
-    return {"baseline": {**episode, "outcome": "obstacle"}, "penalty": episode, "cbf": episode}
+    return {"baseline": {**episode, "outcome": "obstacle"}, "penalty": episode, "cbf": episode, "guided": episode}
 
 
 def assert_figure(path):
@@ -132,14 +137,16 @@ def assert_figure(path):
         assert path.with_suffix(suffix).stat().st_size > 1000
 
 
-def test_learning_curves(tmp_path):
+@pytest.mark.parametrize("plot", [plots.learning_curves, plots.intervention_rate])
+def test_training_figures(tmp_path, plot):
     episodes = pd.DataFrame([
-        {"agent": agent, "seed": seed, "step": 50 * i + seed + 1, "base_return": float(i), "outcome": outcome}
+        {"agent": agent, "seed": seed, "step": 50 * i + seed + 1, "base_return": float(i), "outcome": outcome,
+         "interventions": i, "length": 50}
         for agent in plots.LABELS
         for seed in (0, 1)
         for i, outcome in enumerate(["wall", "obstacle", "timeout", "success"] * 5)
     ])
-    plots.learning_curves(episodes, tmp_path / "fig")
+    plot(episodes, tmp_path / "fig")
     assert_figure(tmp_path / "fig")
 
 

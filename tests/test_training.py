@@ -1,10 +1,9 @@
 import numpy as np
 import pandas as pd
 import pytest
-from stable_baselines3 import PPO
 
 from safe_nav.safety.filter_wrapper import CBFFilterWrapper
-from safe_nav.training.agents import make_env
+from safe_nav.training.agents import load_run, make_env, make_guide
 from safe_nav.training.train import EPISODE_COLUMNS, train_agent
 
 
@@ -16,20 +15,23 @@ def has_filter(env):
     return False
 
 
-def test_agents_differ_only_in_filter_and_penalty(cfg):
-    envs = {name: make_env(cfg, name) for name in ("baseline", "penalty", "cbf")}
-    assert {n: has_filter(e) for n, e in envs.items()} == {"baseline": False, "penalty": False, "cbf": True}
+def test_agents_differ_only_in_filter_guide_and_penalty(cfg):
+    envs = {name: make_env(cfg, name, guide=make_guide(cfg, name)) for name in cfg.agents}
+    assert {n: has_filter(e) for n, e in envs.items()} == {
+        "baseline": False, "penalty": False, "cbf": True, "guided": True,
+    }
     for name, env in envs.items():
         nav = env.unwrapped
         assert nav.cfg.reward.collision_penalty == cfg.agents[name].collision_penalty
         # With the penalty put back, the whole configuration equals the shared one.
         assert nav.cfg.override("reward", collision_penalty=cfg.reward.collision_penalty) == cfg
         assert env.observation_space == envs["baseline"].observation_space
-        np.testing.assert_array_equal(env.action_space.low, [-1, -1])
-        np.testing.assert_array_equal(env.action_space.high, [1, 1])
+        limit = cfg.guide.action_range if name == "guided" else 1
+        np.testing.assert_array_equal(env.action_space.low, [-limit, -limit])
+        np.testing.assert_array_equal(env.action_space.high, [limit, limit])
 
 
-@pytest.mark.parametrize("name", ["baseline", "penalty", "cbf"])
+@pytest.mark.parametrize("name", ["baseline", "penalty", "cbf", "guided"])
 def test_normalised_actions_map_to_physical_limits(cfg, make_field, name):
     r = cfg.robot
     cases = [
@@ -38,7 +40,7 @@ def test_normalised_actions_map_to_physical_limits(cfg, make_field, name):
         ([0, 0], [(r.v_min + r.v_max) / 2, 0]),
     ]
     # Start in the middle of an empty field, so the filter has nothing to correct.
-    env = make_env(cfg, name, field=make_field(start=(5.0, 5.0)))
+    env = make_env(cfg, name, field=make_field(start=(5.0, 5.0)), guide=make_guide(cfg, name))
     for action, expected in cases:
         env.reset(seed=0)
         info = env.step(np.array(action, np.float32))[-1]
@@ -61,13 +63,13 @@ def test_filtered_env_applies_safe_action_and_reports_the_rl_action(cfg, make_fi
     assert intervened
 
 
-@pytest.mark.parametrize("name", ["penalty", "cbf"])
+@pytest.mark.parametrize("name", ["penalty", "cbf", "guided"])
 def test_short_training_writes_model_and_episode_log(cfg, tmp_path, name):
     cfg = cfg.override("ppo", n_steps=128, batch_size=64, n_epochs=2).override("env", max_steps=100)
     model = train_agent(cfg, name, seed=0, out_dir=tmp_path / "run", total_timesteps=2000)
 
-    loaded = PPO.load(tmp_path / "run" / "model.zip", device="cpu")
-    obs, _ = make_env(cfg, name).reset(seed=0)
+    loaded, guide = load_run(cfg, name, tmp_path / "run")
+    obs, _ = make_env(cfg, name, guide=guide).reset(seed=0)
     np.testing.assert_array_equal(loaded.predict(obs, deterministic=True)[0], model.predict(obs, deterministic=True)[0])
 
     log = pd.read_csv(tmp_path / "run" / "episodes.csv")
@@ -88,11 +90,12 @@ def test_short_training_writes_model_and_episode_log(cfg, tmp_path, name):
         assert (log[["infeasible_steps", "interventions"]] == 0).all(axis=None)
 
 
-def test_training_is_reproducible(cfg, tmp_path):
+@pytest.mark.parametrize("name", ["baseline", "guided"])
+def test_training_is_reproducible(cfg, tmp_path, name):
     cfg = cfg.override("ppo", n_steps=64, batch_size=64, n_epochs=1).override("env", max_steps=100)
     logs = []
     for run in ("a", "b"):
-        train_agent(cfg, "baseline", seed=3, out_dir=tmp_path / run, total_timesteps=1000)
+        train_agent(cfg, name, seed=3, out_dir=tmp_path / run, total_timesteps=1000)
         logs.append(pd.read_csv(tmp_path / run / "episodes.csv"))
     assert len(logs[0]) > 0
     pd.testing.assert_frame_equal(*logs)

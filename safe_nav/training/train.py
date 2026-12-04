@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import DummyVecEnv
 
-from safe_nav.config import Config
-from safe_nav.training.agents import make_env, make_ppo
+from safe_nav.config import Config, RobotConfig
+from safe_nav.safety.guide import GuideNetwork
+from safe_nav.training.agents import make_env, make_guide, make_ppo
 
 EPISODE_COLUMNS = [
     "step", "episode_return", "base_return", "length", "outcome", "infeasible_steps", "interventions",
@@ -47,20 +49,54 @@ class EpisodeLogger(BaseCallback):
         return True
 
 
+class GuideTrainer(BaseCallback):
+    """Fits u_bar to u_bar + u_CBF after every rollout.
+
+    u_CBF is measured from the proposal clipped to the input limits. Clipping happens without a filter too, and
+    teaching it to u_bar makes the robot slow: exploration noise above v_max would count as a correction to brake.
+    """
+
+    def __init__(self, guide: GuideNetwork, robot: RobotConfig):
+        super().__init__()
+        self.guide = guide
+        self.low = np.array([robot.v_min, -robot.omega_max])
+        self.high = np.array([robot.v_max, robot.omega_max])
+
+    def _target(self, info: dict) -> np.ndarray:
+        u_bar = info["u_proposed"] - info["u_rl"]
+        u_cbf = info["u_safe"] - np.clip(info["u_proposed"], self.low, self.high)
+        return self.guide.cfg.decay * u_bar + u_cbf
+
+    def _on_rollout_start(self) -> None:
+        self.corrections = []
+
+    def _on_step(self) -> bool:
+        self.corrections.append([self._target(info) for info in self.locals["infos"]])
+        return True
+
+    def _on_rollout_end(self) -> None:
+        observations = self.model.rollout_buffer.observations  # (steps, envs, obs), same order as corrections
+        self.guide.fit(observations.reshape(-1, observations.shape[-1]), np.array(self.corrections).reshape(-1, 2))
+
+
 def train_agent(
     cfg: Config, agent_name: str, seed: int, out_dir: str | Path, total_timesteps: int | None = None
 ) -> PPO:
-    """Train and write model.zip and episodes.csv to out_dir."""
+    """Train and write model.zip, episodes.csv and, for a guided agent, guide.pt to out_dir."""
     torch.set_num_threads(1)  # runs are parallel across processes
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    vec_env = DummyVecEnv([lambda: make_env(cfg, agent_name)] * cfg.ppo.n_envs)
+    guide = make_guide(cfg, agent_name, seed)  # shared by all environments
+    vec_env = DummyVecEnv([lambda: make_env(cfg, agent_name, guide=guide)] * cfg.ppo.n_envs)
     model = make_ppo(cfg, vec_env, seed)
     logger = EpisodeLogger()
-    model.learn(total_timesteps=total_timesteps or cfg.ppo.total_timesteps, callback=logger)
+    callbacks = [logger] if guide is None else [logger, GuideTrainer(guide, cfg.robot)]
+    model.learn(total_timesteps=total_timesteps or cfg.ppo.total_timesteps, callback=callbacks)
 
     model.save(out_dir / "model.zip")
+    if guide is not None:
+        guide.save(out_dir / "guide.pt")
     pd.DataFrame(logger.rows, columns=EPISODE_COLUMNS).to_csv(out_dir / "episodes.csv", index=False)
     vec_env.close()
     return model

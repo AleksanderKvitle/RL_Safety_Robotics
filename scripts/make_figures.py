@@ -1,4 +1,4 @@
-"""Make Figs. 3-6 from saved results -> paper/figures/."""
+"""Make Figs. 3-7 from saved results -> paper/figures/."""
 
 import argparse
 import sys
@@ -33,9 +33,11 @@ def main() -> None:
         path.stem.removeprefix("episode_"): dict(np.load(path))
         for path in sorted((args.results_dir / "eval").glob("episode_*.npz"))
     }
-    plots.learning_curves(load_training(args.results_dir / "train"), args.output_dir / "fig3_learning_curves")
+    training = load_training(args.results_dir / "train")
+    plots.learning_curves(training, args.output_dir / "fig3_learning_curves")
     plots.trajectories(recordings, args.output_dir / "fig4_trajectories")
     plots.time_series(recordings, args.output_dir / "fig5_time_series")
+    plots.intervention_rate(training, args.output_dir / "fig7_intervention_rate")
     plots.alpha_sweep(pd.read_csv(args.results_dir / "sweep" / "alpha.csv"), args.output_dir / "fig6_alpha_sweep")
     print(f"Figures written to {args.output_dir}")
 

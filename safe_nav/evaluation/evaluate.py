@@ -41,8 +41,8 @@ def run_episode(env: gym.Env, policy: Policy, seed: int, record: bool = False) -
         h.append(barrier_values(nav.pose, field, cfg.robot, cfg.cbf.margin))
         clearances.append(field.clearance(nav.pose[:2], cfg.robot.radius))
 
-    u_rl, u_applied, filter_times = [], [], []
-    base_return, infeasible_steps, done = 0.0, 0, False
+    u_rl, u_proposed, u_applied, filter_times = [], [], [], []
+    base_return, infeasible_steps, interventions, done = 0.0, 0, 0, False
     record_state()
     while not done:
         obs, _, terminated, truncated, info = env.step(policy(env, obs))
@@ -50,7 +50,9 @@ def run_episode(env: gym.Env, policy: Policy, seed: int, record: bool = False) -
         record_state()
         base_return += info["base_reward"]
         infeasible_steps += int(not info.get("filter_feasible", True))
+        interventions += int(info.get("filter_intervened", False))
         u_applied.append(info["u_applied"])
+        u_proposed.append(info.get("u_proposed", info["u_applied"]))
         u_rl.append(info.get("u_rl", info["u_applied"]))
         if "filter_time" in info:
             filter_times.append(info["filter_time"])
@@ -64,10 +66,12 @@ def run_episode(env: gym.Env, policy: Policy, seed: int, record: bool = False) -
         "min_clearance": float(np.min(clearances)),
         "mean_filter_time": float(np.mean(filter_times)) if filter_times else np.nan,
         "infeasible_steps": infeasible_steps,
+        "interventions": interventions,
     }
     if record:
         result.update(
-            poses=np.array(poses), h=np.array(h), u_rl=np.array(u_rl), u_applied=np.array(u_applied), field=field
+            poses=np.array(poses), h=np.array(h), field=field,
+            u_rl=np.array(u_rl), u_proposed=np.array(u_proposed), u_applied=np.array(u_applied),
         )
     return result
 
@@ -93,4 +97,6 @@ def summarise(df: pd.DataFrame) -> dict:
         # Weighted by episode length: the average over steps.
         "mean_filter_time": np.average(df["mean_filter_time"], weights=df["length"]),
         "infeasible_steps": int(df["infeasible_steps"].sum()),
+        # Share of all steps in which the filter changed the proposed input.
+        "intervention_rate": df["interventions"].sum() / df["length"].sum(),
     }

@@ -21,6 +21,7 @@ class CBFFilterWrapper(gym.Wrapper):
         obs, reward, terminated, truncated, info = self.env.step(result.u)
         info.update(
             u_rl=action,
+            u_proposed=action,  # what the filter received; GuideWrapper replaces u_rl by the agent's own part
             u_safe=result.u,
             filter_feasible=result.feasible,
             filter_intervened=result.intervened,
