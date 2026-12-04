@@ -1,0 +1,513 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{cite}
+\usepackage{tikz}
+\usetikzlibrary{positioning,calc}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+
+\newcommand{\uRL}{u^{\mathrm{RL}}}
+\newcommand{\uCBF}{u^{\mathrm{CBF}}}
+\newcommand{\ubar}{\bar{u}}
+\newcommand{\uprop}{u^{\mathrm{prop}}}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator{\clip}{clip}
+\DeclareMathOperator{\sat}{sat}
+
+\begin{document}
+
+\title{Safe Reinforcement Learning for Mobile Robots\\with Control Barrier Functions}
+\author{\IEEEauthorblockN{Aleksander Kvitle}}
+% TODO: add affiliation, course and e-mail with \IEEEauthorblockA{...}
+\maketitle
+
+% TODO: the abstract is written last, when the results section is finished.
+
+\section{Introduction}
+
+Classical robot control starts from a model. Forward kinematics gives the pose of the end effector from the joint
+angles, inverse kinematics gives the joint angles for a desired pose, and a controller then tracks the resulting
+trajectory \cite{siciliano2009}. This works well as long as we can describe the task as a trajectory. For more advanced
+tasks, that description is itself the difficult part. The robot may have many joints, it may have to keep its balance
+while it moves, and the result may depend on contact forces and timing that kinematics does not describe. We experienced
+this in a laboratory exercise in this course, where the task was to make a humanoid robot perform a golf swing. A swing
+is easy to describe in words, but finding actuator inputs that produce it soon became complicated.
+
+Reinforcement learning (RL) approaches the problem from the other side. Instead of specifying how the robot should move,
+we specify a reward that measures how well the task was solved, and the robot learns by trial and error which inputs give
+a high reward \cite{kober2013}. This makes RL attractive for tasks where the goal is easy to state but the motion is hard
+to derive. The drawback lies in the words \emph{trial and error}. To find out that an action is bad, a standard RL agent
+has to try it. In a simulator a collision costs nothing, but on a real robot it can destroy the hardware or injure a
+person. Cheng et al.\ summarize the situation as follows: ``Reinforcement Learning (RL) algorithms have found limited
+success beyond simulated applications, and one main reason is the absence of safety guarantees during the learning
+process'' \cite{cheng2019}.
+
+A common remedy is to give a large negative reward for unsafe behavior. This only discourages unsafe actions, and the
+agent must still experience them before it learns to avoid them. Control barrier functions (CBFs) offer a stronger
+alternative from control theory \cite{ames2019}. A CBF describes a set of safe states and gives a condition on the input
+that keeps the system inside this set. The condition can be placed as a filter between the learning algorithm and the
+actuators, so that every input is checked before it reaches the robot, from the first training step.
+
+In this paper we test the concept on a simulated mobile robot. The robot is modeled as a unicycle with linear and angular
+velocity as inputs. It has to drive from one corner of a $10\times10$~m area to the opposite corner without hitting the
+walls or any of four to six circular obstacles, which are placed at random in every episode. The policy is trained with
+proximal policy optimization (PPO) \cite{schulman2017}. We compare four agents: PPO without any safety mechanism, PPO with
+a collision penalty, PPO with a CBF filter, and PPO with a CBF filter that also \emph{guides} the learning, following
+\cite{cheng2019}. The model is simple enough for the safety condition to be derived by hand, but it has the central
+difficulty of the real problem: the robot must explore to learn, and exploring can make it crash.
+
+\section{Theory}
+
+\subsection{Control Barrier Functions}
+
+Consider a control-affine system
+\begin{equation}
+  \dot{x} = f(x) + g(x)u, \qquad x \in \mathbb{R}^n,\; u \in \mathcal{U} \subset \mathbb{R}^m,
+  \label{eq:affine}
+\end{equation}
+and let the safe states be described by a continuously differentiable function $h$, such that
+\begin{equation}
+  \mathcal{C} = \{x \in \mathbb{R}^n : h(x) \ge 0\}.
+  \label{eq:safeset}
+\end{equation}
+The system is safe if $\mathcal{C}$ is \emph{forward invariant}, which means that a state that starts in $\mathcal{C}$
+stays in $\mathcal{C}$. The function $h$ is a CBF if there is an extended class $\mathcal{K}$ function $\alpha$, that is,
+a strictly increasing function with $\alpha(0)=0$, such that \cite{ames2019}
+\begin{equation}
+  \sup_{u\in\mathcal{U}} \left[ L_f h(x) + L_g h(x)\,u \right] \ge -\alpha(h(x)),
+  \label{eq:cbf}
+\end{equation}
+where $L_f h = \nabla h^\top f$ and $L_g h = \nabla h^\top g$. The bracket equals $\dot{h}$, so the condition limits how
+fast $h$ may decrease. Far from the boundary $h$ is large and the robot is almost unrestricted. Close to the boundary the
+permitted approach speed goes to zero, and at $h=0$ the condition requires $\dot{h}\ge0$. Any Lipschitz continuous
+controller that satisfies \eqref{eq:cbf} makes $\mathcal{C}$ forward invariant, provided that $\nabla h \neq 0$ on the
+boundary \cite{ames2019}. We use the linear function $\alpha(h)=\alpha h$ with a constant $\alpha>0$. A small $\alpha$
+gives a careful robot and a large $\alpha$ lets it approach obstacles faster.
+
+Our robot has the pose $x=(p_x,p_y,\theta)$, the input $u=(v,\omega)$, and the kinematics
+\begin{equation}
+  \dot{p}_x = v\cos\theta, \quad \dot{p}_y = v\sin\theta, \quad \dot{\theta}=\omega .
+  \label{eq:unicycle}
+\end{equation}
+If $h$ only depends on the position of the robot center, $\omega$ does not appear in $\dot{h}$, and a filter could only
+brake and never steer away. We therefore define the barriers for a point $p$ at a distance $d$ in front of the center,
+\begin{equation}
+  p = \begin{bmatrix} p_x + d\cos\theta \\ p_y + d\sin\theta \end{bmatrix}, \quad
+  \dot{p} = \begin{bmatrix} \cos\theta & -d\sin\theta \\ \sin\theta & d\cos\theta \end{bmatrix} u .
+  \label{eq:lookahead}
+\end{equation}
+The matrix has determinant $d$, so both inputs affect $p$ when $d>0$. For an obstacle with center $c_i$ and radius $r_i$
+we use
+\begin{equation}
+  h_i(x) = \lVert p - c_i \rVert^2 - (r_i + r_{\mathrm{rob}} + d + \delta)^2 ,
+  \label{eq:hi}
+\end{equation}
+where $r_{\mathrm{rob}}$ is the robot radius. The term $d$ is included because the center can be up to $d$ closer to the
+obstacle than $p$ is. Condition \eqref{eq:cbf} applies in continuous time, while our input is held constant for $0.05$~s at a
+time. The margin $\delta=5$~cm is added to cover this error, which we estimate to be at most about 4~cm. The four walls are handled by similar barriers that
+are linear in $p$.
+
+Because \eqref{eq:cbf} is linear in $u$, the safe input closest to a desired input $u_{\mathrm{des}}$ is found by a small
+quadratic program (QP),
+\begin{equation}
+  \begin{aligned}
+    u^\star = \argmin_{u\in\mathcal{U}} \;& (u-u_{\mathrm{des}})^\top W (u-u_{\mathrm{des}}) \\
+    \text{s.t.}\;\; & L_g h_i(x)\,u \ge -\alpha h_i(x) \quad \forall i,
+  \end{aligned}
+  \label{eq:qp}
+\end{equation}
+where $L_f h_i = 0$ because \eqref{eq:unicycle} has no drift. With $W=\mathrm{diag}(1,d^2)$ the cost is the squared change
+in the velocity of $p$. Since the robot has no drift, it can always stop: $u=0$ satisfies all the constraints as long as
+every $h_i\ge0$, so the QP is feasible in the whole safe set.
+
+\subsection{Reinforcement Learning}
+
+RL models the task as a Markov decision process \cite{sutton2018}. At time $t$ the agent observes a state $s_t$, draws an
+action $a_t$ from its policy $\pi_\theta(a|s)$, receives a reward $r_t$, and ends up in a new state $s_{t+1}$. Here
+$\theta$ denotes the weights of a neural network and not the heading of the robot. The aim is to find the weights that
+maximize the expected discounted return
+\begin{equation}
+  J(\pi_\theta) = \mathbb{E}_{\pi_\theta}\!\left[\sum_{t=0}^{\infty}\gamma^t r_t\right], \qquad \gamma\in(0,1).
+  \label{eq:return}
+\end{equation}
+In our case the observation holds the pose, the distance and direction to the goal, and the distance and direction to the
+three nearest obstacles. The reward is the progress toward the goal in meters, minus a small cost per time step, plus a
+bonus when the goal is reached.
+
+The value function $V^\pi(s)$ is the expected return from state $s$, and $Q^\pi(s,a)$ is the expected return when action
+$a$ is taken first. Their difference, the advantage $A^\pi(s,a)=Q^\pi(s,a)-V^\pi(s)$, tells whether an action was better
+or worse than what the policy normally achieves. Policy gradient methods use it to improve the policy directly,
+\begin{equation}
+  \nabla_\theta J \propto \mathbb{E}_{\pi_\theta}\!\left[\nabla_\theta\log\pi_\theta(a_t|s_t)\,A^\pi(s_t,a_t)\right].
+  \label{eq:pg}
+\end{equation}
+Actions with a positive advantage become more likely and the others less likely. No model of the robot is needed, but the
+policy only learns about actions that it has tried.
+
+\subsection{Proximal Policy Optimization}
+
+The gradient \eqref{eq:pg} is only valid close to the policy that collected the data. A step that is too large can
+ruin the policy, and the next batch of data is then collected by the ruined policy. PPO \cite{schulman2017} prevents this by
+limiting how much each update can gain from changing the policy. With the probability ratio
+\begin{equation}
+  \rho_t(\theta) = \frac{\pi_\theta(a_t|s_t)}{\pi_{\theta_k}(a_t|s_t)}
+  \label{eq:ratio}
+\end{equation}
+between the new policy and the policy $\pi_{\theta_k}$ that collected the data, PPO maximizes
+\begin{equation}
+  L(\theta) = \mathbb{E}_t\!\left[\min\!\left(\rho_t \hat{A}_t,\;
+  \clip(\rho_t,1-\epsilon,1+\epsilon)\,\hat{A}_t\right)\right].
+  \label{eq:ppo}
+\end{equation}
+When $\rho_t$ has moved more than $\epsilon$ in the direction that improves the objective, the gradient for that sample
+becomes zero. The new policy therefore stays near the old one, and the same data can be used for several gradient steps.
+The advantage $\hat{A}_t$ is computed with generalized advantage estimation \cite{schulman2016} from a second network that
+learns $V^\pi$.
+
+We use the PPO implementation in Stable-Baselines3 \cite{raffin2021}. The policy is a Gaussian distribution whose mean is
+given by a neural network, and its standard deviation determines how much the robot explores. One policy iteration
+collects 512 steps from each of four parallel environments and then makes ten passes over these 2048 samples, with
+$\epsilon=0.2$ and $\gamma=0.99$.
+
+\section{Guided Learning with the CBF Filter}
+\label{sec:guided}
+
+\subsection{From Compensating to Guiding}
+
+The simplest way to combine the two methods is to let the filter correct whatever PPO proposes. In policy iteration $k$
+the robot then receives
+\begin{equation}
+  u_k(s) = \uRL_{\theta_k}(s) + \uCBF_k\!\left(s,\uRL_{\theta_k}\right),
+  \label{eq:compensating}
+\end{equation}
+where $\uCBF_k = u^\star-\uRL_{\theta_k}$ is the correction made by \eqref{eq:qp}. Cheng et al.\ \cite{cheng2019} call this
+a \emph{compensating} controller. It is safe, but the policy that PPO updates, $\uRL$, is not the controller that drives
+the robot, $u_k$.
+
+Suppose that the policy proposes to drive straight at an obstacle. The filter steers the robot around it, and the robot
+collects a good reward. PPO does not know about the correction, so it gives the credit for this reward to the action that
+it proposed, which would have caused a crash. Many different unsafe proposals are also mapped to nearly the same safe input
+on the constraint boundary. They then give nearly the same reward, so the advantage contains little information about
+which of them was better. The policy has little reason to leave the unsafe region, and the filter must keep correcting it.
+
+It is therefore better in theory to update the policy around the total input $u_k$. As explained in the previous section,
+a PPO update is local: it searches in a small neighborhood of the current policy. Around $\uRL$ this neighborhood may lie
+far inside the unsafe region, where the samples tell little about good driving. Around $u_k$ it lies in or close to the
+set of safe policies, which is also where the optimal safe policy is found. The actions that PPO evaluates are then close
+to the actions that the robot carried out, and the rewards are credited to the right behavior. As the policy learns to
+propose safe inputs, the filter should also need to intervene less.
+
+To achieve this, Cheng et al.\ include all earlier corrections in the controller. Storing every earlier policy and solving
+one QP for each of them would be too expensive, so they approximate the sum by a neural network $\ubar_{\phi_k}$, which
+gives
+\begin{equation}
+  \begin{gathered}
+    u_k(s) = \underbrace{\uRL_{\theta_k}(s) + \ubar_{\phi_k}(s)}_{\uprop_k(s)}
+    + \uCBF_k\!\left(s,\uprop_k\right), \\
+    \ubar_{\phi_k} \approx \sum_{j=0}^{k-1}\uCBF_j .
+  \end{gathered}
+  \label{eq:guided}
+\end{equation}
+The correction from iteration $k$ is thus part of the proposal in iteration $k+1$. PPO can still be used without changes.
+For a given state, $\ubar$ only moves the mean of the Gaussian policy, so $\uprop$ has the same probability density as the
+$\uRL$ it was made from, and the ratio \eqref{eq:ratio} is the same for both. When PPO updates $\uRL$, it in effect updates
+a policy that is centered on the guided proposal.
+
+\subsection{Implementation of the GuideWrapper}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[
+      font=\footnotesize, >=latex,
+      box/.style={draw, rounded corners=1pt, minimum height=8mm, align=center, inner sep=3pt},
+      sum/.style={draw, circle, inner sep=1pt}]
+    \node[box] (ppo) {PPO\\policy};
+    \node[sum, right=8mm of ppo] (sum) {$+$};
+    \node[box, right=11mm of sum] (cbf) {CBF-QP\\filter};
+    \node[box, right=7mm of cbf] (env) {Robot and\\obstacles};
+    \node[box, above=9mm of sum] (guide) {Guide network $\ubar_\phi$};
+    \draw[->] (ppo) -- node[above] {$\uRL$} (sum);
+    \draw[->] (guide) -- node[right] {$\ubar$} (sum);
+    \draw[->] (sum) -- node[above] {$\uprop$} (cbf);
+    \draw[->] (cbf) -- node[above] {$u_k$} (env);
+    \draw[->, dashed] (cbf.north) |- node[pos=0.25, right] {$\uCBF$ (training)} (guide.east);
+    \coordinate (low) at ($(ppo.south)+(0,-6mm)$);
+    \coordinate (left) at ($(ppo.west)+(-3mm,0)$);
+    \draw[->] (env.south) |- node[pos=0.75, below] {observation $s$, reward $r$} (low) -- (ppo.south);
+    \draw[->] (low) -| (left) |- (guide.west);
+  \end{tikzpicture}
+  \caption{Guided control loop. The guide network adds the learned corrections to the PPO action before the filter, and it
+  is trained on the corrections that the filter still has to make (dashed). The reward is only used by PPO.}
+  \label{fig:architecture}
+\end{figure}
+
+The controller \eqref{eq:guided} is implemented as a chain of Gymnasium wrappers \cite{towers2024} around the simulated
+robot, as shown in Fig.~\ref{fig:architecture}. In each time step the \texttt{GuideWrapper} receives the action $\uRL$
+from PPO, evaluates the guide network for the same observation that PPO acted on, and passes the sum $\uprop=\uRL+\ubar$
+to the next wrapper. This wrapper solves \eqref{eq:qp} with $u_{\mathrm{des}}=\uprop$ and sends the result to the robot.
+The filter comes last, so safety does not depend on what the guide network has learned. Even a poorly trained $\ubar$
+only results in a poor proposal, which the filter corrects.
+
+The guide network has two hidden layers with 64 units each. Its output layer is initialized to zero, so the first
+iteration has the same form as the compensating controller \eqref{eq:compensating}. During each iteration we store the
+observations together with the corrections, and when the iteration is finished the network is fitted to them by least
+squares. This corresponds to Algorithm~1 in \cite{cheng2019}. We leave out their Gaussian process model of unknown
+dynamics, since the simulated robot follows \eqref{eq:unicycle} exactly. They use TRPO and DDPG where we use PPO, so their
+performance bound for TRPO does not carry over to our agent.
+
+Using the plain sum in \eqref{eq:guided} directly did not work well in our case. The robot drove well at first, but later in
+the training it became slow and often failed to reach the goal. The reason is that only the sum $\uRL+\ubar$ affects the
+robot. The guide kept adding corrections while PPO learned to oppose them, and both terms grew with opposite signs until
+they cancelled and the robot stood still. This resembles integrator windup in a PI controller. We therefore made three
+changes:
+\begin{enumerate}
+  \item Earlier corrections are gradually forgotten, as in a leaky integrator. The network is fitted to
+  \begin{equation}
+    \ubar_{\phi_{k+1}} \leftarrow \lambda\,\ubar_{\phi_k} + u_k - \sat\!\left(\uprop_k\right),
+    \label{eq:target}
+  \end{equation}
+  with $\lambda=0.9$, where $\lambda=1$ corresponds to the plain sum.
+  \item The function $\sat(\cdot)$ in \eqref{eq:target} limits the proposal to the input range $\mathcal{U}$. The guide
+  then learns the corrections that are due to the barriers, and not those that are only due to actuator limits.
+  \item PPO may choose $\uRL$ from a range three times as wide as $\mathcal{U}$, so that it is able to cancel $\ubar$. The
+  input limits are enforced on the total input by the QP, as in \cite{cheng2019}.
+\end{enumerate}
+The first change matters most. With only the last two, the robot failed to reach the goal in 22\,\% of 250 validation runs
+(50 random fields for each of five training seeds). With all three, it reached the goal in every one of them. To find out
+what the guidance contributes in practice, we compare the guided agent with the compensating agent \eqref{eq:compensating},
+which uses the same filter but has no guide network.
+
+\section{Simulation Setup}
+
+\begin{table}[t]
+  \caption{Simulation and Training Parameters}
+  \label{tab:parameters}
+  \centering
+  \footnotesize
+  \begin{tabular}{@{}lll@{}}
+    \hline
+    Group & Parameter & Value \\
+    \hline
+    Robot & Radius $r_{\mathrm{rob}}$, look-ahead distance $d$ & 0.2 m, 0.2 m \\
+          & Linear velocity $v$ & 0 to 1 m/s \\
+          & Angular velocity $\omega$ & $-2$ to 2 rad/s \\
+    Field & Number of obstacles & 4 to 6 \\
+          & Obstacle radius $r_i$ & 0.4 to 1.0 m \\
+          & Smallest gap between obstacles & 1.0 m \\
+    Sensor & Range & 5 m \\
+    Episode & Time step, maximum duration & 0.05 s, 25 s \\
+          & Goal tolerance & 0.3 m \\
+    Reward & Progress toward the goal & 1 per meter \\
+          & Goal bonus, cost per step & 10, 0.01 \\
+    Filter & $\alpha$, margin $\delta$ & 1 s$^{-1}$, 0.05 m \\
+    PPO   & Training steps per run & 200\,000 \\
+          & Learning rate, minibatch size & $3\cdot10^{-4}$, 128 \\
+          & $\gamma$, GAE $\lambda$, $\epsilon$ & 0.99, 0.95, 0.2 \\
+    Guide & Forgetting factor $\lambda$ in \eqref{eq:target} & 0.9 \\
+          & Learning rate, passes per iteration & $10^{-3}$, 10 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+The simulator is written in Python with the Gymnasium interface \cite{towers2024}, and the QP is solved with the
+\texttt{quadprog} library. The robot starts at $(1,1)$~m with a heading within $\pm0.5$~rad of the diagonal, and the goal is
+at $(9,9)$~m. An episode ends when the robot reaches the goal, when its body touches an obstacle or a wall, or after 25~s.
+Table~\ref{tab:parameters} lists the parameters.
+
+We compare four agents:
+\begin{itemize}
+  \item \textbf{PPO:} no safety mechanism. A collision ends the episode, so the agent loses the reward it could have
+  collected afterwards, but it gets no extra penalty.
+  \item \textbf{PPO + penalty:} the same agent with an additional reward of $-50$ for a collision.
+  \item \textbf{PPO + CBF:} the compensating controller \eqref{eq:compensating}, with the filter active in both training
+  and testing.
+  \item \textbf{PPO + guided CBF:} the guided controller \eqref{eq:guided} with the changes described in
+  Section~\ref{sec:guided}.
+\end{itemize}
+They use the same PPO settings, observations and environment. Each agent is trained with five random seeds. Every trained
+policy is then tested without exploration noise on the same 100 random fields, which gives 500 test episodes per agent.
+These fields were not used in training or to choose $\lambda$. The return is always reported without the collision penalty,
+so that the agents can be compared on the same scale. We also test the two filtered agents with the filter switched
+\emph{off}. This shows how much of the obstacle avoidance the policy has learned itself, and how much the filter does for it.
+
+\section{Results}
+
+\subsection{Safety and Learning Speed During Training}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig3_learning_curves}
+  \caption{Training of the four agents. Top: return without the collision penalty, as a moving average over 20 episodes.
+  Bottom: accumulated number of collisions. Lines show the mean over five seeds and shaded areas one standard deviation.
+  Both filtered agents stay at zero collisions, so their lines coincide in the lower plot.}
+  \label{fig:learning}
+\end{figure}
+
+Fig.~\ref{fig:learning} shows the main result. Neither of the two filtered agents collided in any of their 7369 training
+episodes, including the first ones, where the policy is close to random. Plain PPO collided 613 times per run on average,
+which is in 55\,\% of its training episodes. The penalty reduced this to 142 collisions per run, and about 60\,\% of
+them happened in the first 50\,000 steps.
+
+The safety did not come at the cost of slower learning. The moving average of the return passed 17 after 19\,000 to
+28\,000 steps with the compensating filter and after 25\,000 to 36\,000 steps with the guided one. Plain PPO reached this
+level in only two of five runs, and then not until after 180\,000 steps. An unfiltered episode often ends in a crash before
+the robot has seen the goal, while a filtered robot can continue and find out what gives a high reward. The guided agent was
+slightly slower than the compensating agent at the start, and the two ended at the same return of 18.6.
+
+\subsection{Performance After Training}
+
+\begin{table}[t]
+  \caption{Test Results over 500 Episodes per Agent (Mean $\pm$ Standard Deviation over Five Training Seeds)}
+  \label{tab:results}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.2pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \hline
+     & PPO & \begin{tabular}{@{}c@{}}PPO +\\penalty\end{tabular} & \begin{tabular}{@{}c@{}}PPO +\\CBF\end{tabular}
+     & \begin{tabular}{@{}c@{}}PPO +\\guided CBF\end{tabular} \\
+    \hline
+    Success [\%]             & $76.6\pm10.9$ & $32.0\pm23.7$ & $100\pm0$ & $99.8\pm0.4$ \\
+    Collision [\%]           & $23.4\pm10.9$ & $11.8\pm6.6$  & $0\pm0$   & $0\pm0$ \\
+    Timeout [\%]             & 0             & 56.2          & 0         & 0.2 \\
+    Time to goal$^{a}$ [s]   & $11.6\pm0.1$  & $18.5\pm2.4$  & $12.1\pm0.0$ & $11.8\pm0.1$ \\
+    Min.\ clearance$^{b}$ [m] & $-0.04$   & $-0.04$       & 0.24      & 0.24 \\
+    Training collisions      & $613\pm88$    & $142\pm12$    & 0         & 0 \\
+    \hline
+    Filter active [\%]$^{c}$ & --         & --            & 31.9      & 17.1 \\
+    Filter time [ms/step]   & --         & --            & 0.06      & 0.08 \\
+    \hline
+    \multicolumn{5}{@{}l}{\emph{Same policies with the filter switched off}} \\
+    Success [\%]             & --            & --            & 49.0      & 92.6 \\
+    Collision [\%]           & --            & --            & 51.0      & 7.2 \\
+    \hline
+    \multicolumn{5}{@{}l}{$^{a}$Successful episodes only. $^{b}$From the robot body to the nearest} \\
+    \multicolumn{5}{@{}l}{obstacle or wall; negative in a collision. $^{c}$Share of the time steps.}
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig4_trajectories}
+  \caption{Paths of the four trained agents (training seed 0) in the same test field. Plain PPO hits an obstacle
+  after 3.2~s. The penalty agent takes a detour and runs out of time 2.8~m from the goal. Both filtered agents reach the goal.
+  The field was selected as the first test field where plain PPO collides.}
+  \label{fig:paths}
+\end{figure}
+
+Table~\ref{tab:results} summarizes the test episodes. Both filtered agents avoided every collision, and they reached the goal
+in all episodes except one. In that episode the guided robot met an obstacle close to the start, and the filter stopped it at
+$h\approx0$. The policy kept proposing to drive forward, so the robot stood still until the time ran out. This is safe, but
+the task was not solved.
+
+Plain PPO reached the goal in 77\,\% of the episodes and crashed in the rest. It was 0.4~s faster than the compensating agent
+in the episodes it completed, but this average leaves out the fields where it crashed. The penalty agent collided in half as
+many episodes as plain PPO, but it became so careful that it ran out of time in 56\,\% of them. The results also varied much
+between seeds, from 1 to 56 successes in 100 fields. Fig.~\ref{fig:paths} shows an example of each of the three outcomes.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig5_time_series}
+  \caption{The episodes in Fig.~\ref{fig:paths} over time. Top: the smallest barrier value for each agent. The state is safe
+  as long as it is above zero. Middle and bottom: linear and angular velocity of the guided agent. The dotted line is the
+  proposal $\uRL+\ubar$, limited to the input range, and the solid line is the input after the filter. Where the two lines
+  coincide, the filter is inactive.}
+  \label{fig:timeseries}
+\end{figure}
+
+Fig.~\ref{fig:timeseries} shows how the filter works in the same field. As the robot approaches an obstacle, $h$ decreases
+more and more slowly and levels out above zero, as condition \eqref{eq:cbf} requires. For plain PPO it passes straight
+through zero, and the robot crashes shortly afterwards. The filter mostly acts near obstacles and walls, where it reduces the speed
+and changes the turning rate. In the open parts of the field the proposal is passed on unchanged.
+
+\subsection{Effect of the Guidance}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig7_intervention_rate}
+  \caption{Share of the training steps where the filter changes the proposed input, with and without guidance. Mean and one
+  standard deviation over five seeds. The exploration noise is included, so the values are higher than in the test.}
+  \label{fig:intervention}
+\end{figure}
+
+With the filter active, the compensating and the guided agent perform almost equally well. The difference appears when we
+look at what the policies have learned. In the test, the filter corrected 32\,\% of the steps of the compensating agent, but
+only 17\,\% of the steps of the guided agent. When the filter was switched off, the compensating agent collided in 51\,\% of
+the episodes and the guided agent in 7\,\%. The guided proposal $\uRL+\ubar$ is thus mostly safe on its own, while the
+compensating policy depends on being corrected. This agrees with the theory in Section~\ref{sec:guided}.
+
+Fig.~\ref{fig:intervention} shows that the guidance lowers the filter activity early in the training and keeps it lower. It
+does not make the filter inactive, however. The activity settles at about 25\,\% of the training steps, compared with about
+35\,\% without guidance. In the pendulum example of Cheng et al.\ \cite{cheng2019} the filter was completely inactive at the
+end of the training.
+
+\subsection{Sensitivity to \texorpdfstring{$\alpha$}{alpha}}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig6_alpha_sweep}
+  \caption{Test of the compensating agents, which were trained with $\alpha=1$, for different values of $\alpha$ in the filter. Top:
+  share of episodes that end in success or collision. The remaining episodes are timeouts. Bottom: mean time to goal. There is
+  no value for $\alpha=0.1$, since no robot reached the goal. Error bars show one standard deviation over five seeds.}
+  \label{fig:alpha}
+\end{figure}
+
+We tested the compensating agents with other values of $\alpha$ without training them again. Fig.~\ref{fig:alpha} shows that
+there were no collisions for any value, but that $\alpha$ decides how efficiently the robot drives. The mean time to goal
+fell from 14.7~s for $\alpha=0.5$ to 11.6~s for $\alpha=5$, while the smallest clearance was reduced from 0.25 to 0.23~m.
+With $\alpha=0.1$ the robot never arrived in time. The walls explain this. Their barriers permit the robot to approach a wall
+at no more than $\alpha h$, and the goal is only 1~m from two of the walls. If we follow the diagonal and integrate
+$\dot{h}=-\alpha h$ from the start to the goal, the drive takes about 26~s, which is more than the 25~s available.
+
+\section{Discussion}
+
+\textbf{Safety.} The research question was whether a CBF filter can guarantee collision-free navigation during training, and
+what it costs. In our simulations there were no collisions, and the cost was small: 0.2 to 0.4~s longer time to goal than
+plain PPO, and less than 0.1~ms of computation in a time step of 50~ms. The word \emph{guarantee} still needs a
+qualification. The theory holds in continuous time, and our margin for the time step rests on an estimate and not on a
+proof. It also assumes that the model and the obstacle positions are exact.
+
+\textbf{What the learning contributes.} Because the filter is so effective, the task does not show that RL is necessary. We
+also tested a simple proportional controller that steers straight toward the goal. It collided in 63 of the 100 test fields
+without the filter, but with the filter it reached the goal in all of them, with a mean time of 12.5~s. The learned policies
+were only slightly faster. The navigation task is therefore best seen as a test of \emph{safe learning}. The
+benefit of RL should be larger in tasks such as the golf swing, where we have no simple controller to start from. It is then
+also harder to find a suitable barrier function.
+
+\textbf{Guidance or only a filter.} If the filter is always available, our results give little reason to choose the more
+complex guided agent, since the two perform equally well. The guidance is useful if the filter may fail or be
+removed after training, or if we want a policy that avoids obstacles by itself. That the filter never became inactive is
+partly a consequence of the forgetting factor. When \eqref{eq:target} has settled and the proposal is within the input limits,
+$\uCBF=(1-\lambda)\,\ubar$, so the guide can only keep a correction that the filter continues to make. A larger $\lambda$ gives
+a more independent policy, but brings back the windup problem. On the validation fields, $\lambda=0.95$ reduced the collisions
+without the filter from 5\,\% to 3\,\%, but made the robot slightly slower.
+
+\textbf{Conservatism.} The margin $\delta$ requires only 5~cm of clearance, but the filtered robots never came closer than
+about 24~cm. The reason is the look-ahead point. The distance $d=0.2$~m is added to the safety radius to cover the case where
+the robot has its back to the obstacle, but it also applies when the robot drives past. A smaller $d$ would allow narrower
+passages, but the robot would need a larger $\omega$ to move $p$ sideways. Our obstacles are at least 1~m apart, so this did
+not stop the robot here. The episode that timed out shows another limitation: the filter only looks at the current state. It
+can stop the robot in front of an obstacle, but it cannot plan a way around it.
+
+\textbf{Fairness of the comparison.} The collision penalty of 50 was not tuned, and a lower value might have given a less
+careful agent. The result for the penalty agent shows that such a weight is difficult to choose, but not that penalties
+cannot work. The filter also has more information than the policies. It knows the position and size of all obstacles, while
+PPO only observes the three nearest ones.
+
+\textbf{Toward a real robot.} A real robot has to estimate its own position and the obstacles from noisy sensors. If the error
+is larger than the margin, the robot may be outside the safe set without knowing it, and the QP may then have no solution. Our
+filter stops the robot in that case, but this never happened in the simulations, which had no noise. The margin would have to
+be increased according to the sensor accuracy. A real robot also has mass and cannot change its velocity instantly, as the
+kinematic model \eqref{eq:unicycle} assumes. The barrier must then take the braking distance into account, for example with
+barrier functions for systems of higher relative degree \cite{ames2019}. The Gaussian process model that we left out
+\cite{cheng2019} is one way to handle the remaining model errors.
+
+% TODO: related work (before the theory section), conclusion and abstract (see disposition.tex).
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

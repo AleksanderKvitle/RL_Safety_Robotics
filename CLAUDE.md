@@ -10,7 +10,7 @@ The workflow in `README.MD` is: research topics, agree on one, then write an out
 
 Research question: can a CBF-based QP filter guarantee collision-free navigation for a unicycle robot during RL training, and what does it cost in performance and learning speed compared with unfiltered RL and RL with a penalty term?
 
-`disposition.tex` is the source of truth for the paper's scope, page budgets, figures, tables and experiments. Despite the extension it is plain text and does not compile; the paper needs a separate IEEE-format `.tex` file in `paper/` (MiKTeX is installed). The code is done, the paper is not started.
+`disposition.tex` is the source of truth for the paper's scope, page budgets, figures, tables and experiments. Despite the extension it is plain text and does not compile; the paper needs a separate IEEE-format `.tex` file in `paper/` (MiKTeX is installed). The code is done. `paper/report.tex` has everything except related work, conclusion and abstract (in English). Its numbers come from `results/` and must be updated by hand if the experiments are rerun. Figure numbers in the report differ from the file names (`fig3_...` is Fig. 2). Build it in `paper/` with `pdflatex report`, `bibtex report`, `pdflatex report` twice.
 
 ## Commands
 

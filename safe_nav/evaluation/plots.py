@@ -66,7 +66,7 @@ def learning_curves(episodes: pd.DataFrame, path: str | Path, window: int = 20) 
 
     The return is a running mean over the last `window` episodes of each seed.
     """
-    fig, (ax_return, ax_collisions) = plt.subplots(2, 1, figsize=(COLUMN_WIDTH, 3.6), sharex=True)
+    fig, (ax_return, ax_collisions) = plt.subplots(2, 1, figsize=(COLUMN_WIDTH, 3.0), sharex=True)
     grid = np.linspace(0, episodes["step"].max(), 200)
     for agent in LABELS:
         runs = [run for _, run in episodes[episodes["agent"] == agent].groupby("seed")]
@@ -82,8 +82,8 @@ def learning_curves(episodes: pd.DataFrame, path: str | Path, window: int = 20) 
         started = grid >= max(run["step"].iloc[0] for run in runs)
         _mean_band(ax_return, grid[started], returns[:, started], agent)
         _mean_band(ax_collisions, grid, collisions, agent)
-    ax_return.set_ylabel("Return (no penalty)")
-    ax_collisions.set_ylabel("Cumulative collisions")
+    ax_return.set_ylabel("Return")
+    ax_collisions.set_ylabel("Collisions")
     ax_collisions.set_xlabel("Training step")
     ax_collisions.set_ylim(bottom=-0.03 * ax_collisions.get_ylim()[1])  # keeps a line at zero visible
     ax_collisions.set_xlim(0, grid[-1])
@@ -100,12 +100,12 @@ def trajectories(recordings: dict[str, dict], path: str | Path) -> None:
     if any(not np.array_equal(r["centers"], first["centers"]) for r in recordings.values()):
         raise ValueError("The recorded episodes are from different fields. Run scripts/evaluate.py again.")
     size = float(first["size"])
-    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH, 3.6))
+    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH, 3.1))
     for center, radius in zip(first["centers"], first["radii"]):
         ax.add_patch(plt.Circle(center, radius, facecolor="#d4d4d4", edgecolor=GREY, linewidth=0.6))
     ax.plot(*first["start"], "o", color=BLACK, markersize=5)
     ax.plot(*first["goal"], "*", color=BLACK, markersize=9)
-    ax.annotate("Start", first["start"], xytext=(6, -8), textcoords="offset points", fontsize=7)
+    ax.annotate("Start", first["start"], xytext=(0, -11), textcoords="offset points", fontsize=7, ha="center")
     ax.annotate("Goal", first["goal"], xytext=(-6, 4), textcoords="offset points", fontsize=7, ha="right")
     collided = False
     for agent in LABELS:
@@ -128,7 +128,7 @@ def trajectories(recordings: dict[str, dict], path: str | Path) -> None:
 
 def time_series(recordings: dict[str, dict], path: str | Path) -> None:
     """Fig. 5. Smallest barrier value of every agent, and the guided agent's input before and after the filter."""
-    fig, (ax_h, ax_v, ax_w) = plt.subplots(3, 1, figsize=(COLUMN_WIDTH, 4.2), sharex=True)
+    fig, (ax_h, ax_v, ax_w) = plt.subplots(3, 1, figsize=(COLUMN_WIDTH, 3.5), sharex=True)
     for agent in LABELS:
         if agent in recordings:
             min_h = recordings[agent]["h"].min(axis=1)
@@ -157,7 +157,7 @@ def time_series(recordings: dict[str, dict], path: str | Path) -> None:
 
 def intervention_rate(episodes: pd.DataFrame, path: str | Path, bins: int = 20) -> None:
     """Fig. 7. Share of training steps in which the filter corrects the input, with and without guidance."""
-    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH, 2.0))
+    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH, 1.7))
     edges = np.linspace(0, episodes["step"].max(), bins + 1)
     for agent in ("cbf", "guided"):
         curves = []
@@ -178,7 +178,7 @@ def intervention_rate(episodes: pd.DataFrame, path: str | Path, bins: int = 20) 
 def alpha_sweep(sweep: pd.DataFrame, path: str | Path) -> None:
     """Fig. 6. `sweep`: one row per alpha and training seed with the columns of `summarise`."""
     stats = sweep.groupby("alpha")[["success_rate", "collision_rate", "mean_time_to_goal"]].agg(["mean", "std"])
-    fig, (ax_rate, ax_time) = plt.subplots(2, 1, figsize=(COLUMN_WIDTH, 3.2), sharex=True)
+    fig, (ax_rate, ax_time) = plt.subplots(2, 1, figsize=(COLUMN_WIDTH, 2.5), sharex=True)
 
     def line(ax: plt.Axes, column: str, scale: float = 1.0, **style) -> None:
         mean, std = stats[column]["mean"] * scale, stats[column]["std"].fillna(0) * scale
